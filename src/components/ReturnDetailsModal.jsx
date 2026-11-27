@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Package, Barcode, FileText, Image as ImageIcon, Check, X as XIcon, Mail, AlertTriangle } from 'lucide-react'
-import { useActivityLogStore, useAppStore, getEvidencePhotoUrls, sendDecisionEmail } from '../store'
+import { useActivityLogStore, useAppStore, useTransactionStore, useCustomerStore, getEvidencePhotoUrls, sendDecisionEmail } from '../store'
 import { StatusBadge } from './RefundDetailsModal'
 import RejectReasonModal from './RejectReasonModal'
 import ImagePreviewModal from './ImagePreviewModal'
@@ -69,6 +69,8 @@ export default function ReturnDetailsModal({ open, onClose, record, isAdmin, onA
   const { theme } = useAppStore()
   const isLight = theme === 'light'
   const { logs } = useActivityLogStore()
+  const { transactions } = useTransactionStore()
+  const { customers } = useCustomerStore()
   const toast = useToast()
   const [processing, setProcessing] = useState('')
   // Ref guard, not just `processing` state — two rapid clicks on Confirm
@@ -117,6 +119,8 @@ export default function ReturnDetailsModal({ open, onClose, record, isAdmin, onA
   const items = record.items || []
   const entityType = 'return'
   const entityLabel = idLabel
+  const txn = transactions.find(t => t.id === record.transactionId)
+  const customer = txn?.customerId ? customers.find(c => c.id === txn.customerId) : null
   const decisionLog = logs.find(l => l.entityType === entityType && l.entityLabel === entityLabel && (l.action === 'approved' || l.action === 'rejected'))
   // `!decision` matters even though the footer already swaps to a bare
   // Close button once a decision is set — record.status here is still the
@@ -167,9 +171,15 @@ export default function ReturnDetailsModal({ open, onClose, record, isAdmin, onA
   // undo an approval/rejection) and keeps the modal open to show the
   // result, instead of closing immediately like before this feature.
   const sendDecision = async (action, rejectionReason) => {
-    setDecision({ action, rejectionReason, emailStatus: record.notifyEmail ? 'sending' : 'skipped' })
+    // record.notifyEmail is the address chosen at submission time (saved
+    // email / "use a different email" / walk-in typed email) and is what
+    // every request since add_notify_email.sql actually carries — the
+    // customer's account email is only a fallback for requests filed
+    // before that column existed, where notify_email is empty.
+    const effectiveEmail = record.notifyEmail || customer?.email || ''
+    setDecision({ action, rejectionReason, emailStatus: effectiveEmail ? 'sending' : 'skipped', notifiedEmail: effectiveEmail })
     const result = await sendDecisionEmail({
-      type: 'return', id: record.id, notifyEmail: record.notifyEmail, action,
+      type: 'return', id: record.id, notifyEmail: effectiveEmail, action,
       customerName: record.customerName || 'Customer',
       requestNo: idLabel, transactionNo: `#${String(record.transactionId).padStart(4, '0')}`,
       dateStr: fmtDateTime(new Date()), amount: record.total, method: record.method,
@@ -177,7 +187,7 @@ export default function ReturnDetailsModal({ open, onClose, record, isAdmin, onA
       nextStep: isReplacement ? 'Please visit the store to receive your replacement unit.' : 'Please visit the store to receive your refund.',
       rejectionReason,
     })
-    setDecision({ action, rejectionReason, emailStatus: result.status })
+    setDecision({ action, rejectionReason, emailStatus: result.status, notifiedEmail: effectiveEmail })
     closeTimerRef.current = setTimeout(onClose, 1400)
   }
 
@@ -241,7 +251,10 @@ export default function ReturnDetailsModal({ open, onClose, record, isAdmin, onA
                 : <span style={{ color: 'var(--text3)', fontWeight: 500 }}>{record.status === 'Pending' ? 'Awaiting admin' : record.processedBy || '—'}</span>}
             </MetaCard>
             <MetaCard label="Notify Email">
-              <span style={{ fontFamily: record.notifyEmail ? "'JetBrains Mono',monospace" : 'inherit', fontSize: record.notifyEmail ? 11 : 12 }}>{record.notifyEmail || '—'}</span>
+              <span style={{ fontFamily: (record.notifyEmail || customer?.email) ? "'JetBrains Mono',monospace" : 'inherit', fontSize: (record.notifyEmail || customer?.email) ? 11 : 12 }}>{record.notifyEmail || customer?.email || '—'}</span>
+              {!record.notifyEmail && customer?.email && (
+                <div style={{ fontSize: 9.5, color: 'var(--text3)', fontWeight: 500, marginTop: 2 }}>From customer account (no email saved on this request)</div>
+              )}
             </MetaCard>
           </div>
 
@@ -269,7 +282,7 @@ export default function ReturnDetailsModal({ open, onClose, record, isAdmin, onA
               )}
               {decision.emailStatus === 'sent' && (
                 <div style={{ fontSize: 11.5, color: 'var(--green)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Mail size={13} />Customer notified at {record.notifyEmail}
+                  <Mail size={13} />Customer notified at {decision.notifiedEmail || record.notifyEmail}
                 </div>
               )}
               {decision.emailStatus === 'skipped' && (

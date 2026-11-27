@@ -106,16 +106,22 @@ export default function RefundDetailsModal({ open, onClose, record, isAdmin, onA
   // undo an approval/rejection) and keeps the modal open to show the
   // result, instead of closing immediately like before this feature.
   const sendDecision = async (action, rejectionReason) => {
-    setDecision({ action, rejectionReason, emailStatus: record.notifyEmail ? 'sending' : 'skipped' })
+    // record.notifyEmail is the address chosen at submission time (saved
+    // email / "use a different email" / walk-in typed email) and is what
+    // every request since add_notify_email.sql actually carries — the
+    // customer's account email is only a fallback for requests filed
+    // before that column existed, where notify_email is empty.
+    const effectiveEmail = record.notifyEmail || customer?.email || ''
+    setDecision({ action, rejectionReason, emailStatus: effectiveEmail ? 'sending' : 'skipped', notifiedEmail: effectiveEmail })
     const result = await sendDecisionEmail({
-      type: 'refund', id: record.id, notifyEmail: record.notifyEmail, action,
+      type: 'refund', id: record.id, notifyEmail: effectiveEmail, action,
       customerName: record.customerName || 'Customer',
       requestNo: idLabel, transactionNo: `#${String(txnId).padStart(4, '0')}`,
       dateStr: fmtDateTime(new Date()), amount: record.total, method,
       nextStep: 'Please visit the store to receive your refund.',
       rejectionReason,
     })
-    setDecision({ action, rejectionReason, emailStatus: result.status })
+    setDecision({ action, rejectionReason, emailStatus: result.status, notifiedEmail: effectiveEmail })
     closeTimerRef.current = setTimeout(onClose, 1400)
   }
 
@@ -199,7 +205,10 @@ export default function RefundDetailsModal({ open, onClose, record, isAdmin, onA
                 : <span style={{ color: 'var(--text3)', fontWeight: 500 }}>{record.status === 'Pending' ? 'Awaiting admin' : '—'}</span>}
             </MetaCard>
             <MetaCard label="Notify Email">
-              <span style={{ fontFamily: record.notifyEmail ? "'JetBrains Mono',monospace" : 'inherit', fontSize: record.notifyEmail ? 11 : 12 }}>{record.notifyEmail || '—'}</span>
+              <span style={{ fontFamily: (record.notifyEmail || customer?.email) ? "'JetBrains Mono',monospace" : 'inherit', fontSize: (record.notifyEmail || customer?.email) ? 11 : 12 }}>{record.notifyEmail || customer?.email || '—'}</span>
+              {!record.notifyEmail && customer?.email && (
+                <div style={{ fontSize: 9.5, color: 'var(--text3)', fontWeight: 500, marginTop: 2 }}>From customer account (no email saved on this request)</div>
+              )}
             </MetaCard>
             {record.gcashReference && (
               <MetaCard label="GCash Ref. No. (refund)">
@@ -232,7 +241,7 @@ export default function RefundDetailsModal({ open, onClose, record, isAdmin, onA
               )}
               {decision.emailStatus === 'sent' && (
                 <div style={{ fontSize: 11.5, color: 'var(--green)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Mail size={13} />Customer notified at {record.notifyEmail}
+                  <Mail size={13} />Customer notified at {decision.notifiedEmail || record.notifyEmail}
                 </div>
               )}
               {decision.emailStatus === 'skipped' && (

@@ -75,11 +75,15 @@ export function computeSalesMetrics({ transactions = [], refunds = [], returns =
 // pulled out here so Dashboard.jsx's widget reads the exact same list
 // instead of a second, simpler formula (Dashboard's old version only
 // checked lastSoldAt against a flat 30-day cutoff — it could and did
-// disagree with this one for the same product). A product qualifies two
+// disagree with this one for the same product). A product qualifies three
 // ways: never sold at all and old enough that that's meaningful
-// (`noSalesEver`), or selling, but slowly enough that current stock would
-// outlast SLOW_MOVING_DAYS_LEFT_MIN days at its own 30-day pace
-// (`sellsSlowly`). Voided sales never count toward the 30-day pace.
+// (`noSalesEver`); has sold before but nothing in the last 30 days, and
+// old enough that that's meaningful (`noRecentSales`) — a product that
+// sold well a year ago but has gone quiet now is still worth flagging even
+// though it isn't literally "never sold"; or selling, but slowly enough
+// that current stock would outlast SLOW_MOVING_DAYS_LEFT_MIN days at its
+// own 30-day pace (`sellsSlowly`). Voided sales never count toward the
+// 30-day pace.
 export const SLOW_MOVING_DAYS_LEFT_MIN = 60
 export const SLOW_MOVING_NO_SALE_MIN_AGE_DAYS = 7
 
@@ -102,20 +106,29 @@ export function computeSlowMoving({ products = [], transactions = [], now = new 
       const avgDaily = sold30 / 30
       const daysLeft = avgDaily > 0 ? p.stock / avgDaily : Infinity
       const daysSinceAdded = p.createdAt ? Math.floor((now - new Date(p.createdAt)) / (1000 * 60 * 60 * 24)) : 0
-      // Lifetime sold count (products.sold), not sold30 — a product that
-      // sold well a year ago but nothing in the last 30 days isn't "never
-      // sold", it's just currently slow, which sellsSlowly below already
-      // covers on its own terms.
-      const noSalesEver = (p.sold || 0) === 0 && p.createdAt && new Date(p.createdAt) <= noSaleCutoff
-      const sellsSlowly = !noSalesEver && sold30 > 0 && daysLeft > SLOW_MOVING_DAYS_LEFT_MIN
-      if (!noSalesEver && !sellsSlowly) return null
+      const oldEnough = p.createdAt && new Date(p.createdAt) <= noSaleCutoff
+      // Lifetime sold count (products.sold), not sold30 — distinguishes
+      // "never sold a single unit" from "has sold before, just not lately".
+      const hasSoldBefore = (p.sold || 0) > 0
+      const noSalesEver = !hasSoldBefore && oldEnough
+      const noRecentSales = hasSoldBefore && sold30 === 0 && oldEnough
+      const sellsSlowly = !noSalesEver && !noRecentSales && sold30 > 0 && daysLeft > SLOW_MOVING_DAYS_LEFT_MIN
+      if (!noSalesEver && !noRecentSales && !sellsSlowly) return null
       const reason = noSalesEver
         ? `No sales in ${daysSinceAdded} days since added`
+        : noRecentSales
+        ? `No sales in the last 30 days`
         : `Stock will last ~${Math.round(daysLeft)} days`
-      return { ...p, sold30, daysLeft, tiedUp: (p.stock || 0) * (p.costPrice || 0), noSalesEver, daysSinceAdded, reason }
+      return { ...p, sold30, daysLeft, tiedUp: (p.stock || 0) * (p.costPrice || 0), noSalesEver, noRecentSales, daysSinceAdded, reason }
     })
     .filter(Boolean)
-    .sort((a, b) => a.noSalesEver !== b.noSalesEver ? (a.noSalesEver ? -1 : 1) : a.noSalesEver ? b.daysSinceAdded - a.daysSinceAdded : b.daysLeft - a.daysLeft)
+    .sort((a, b) => {
+      const rank = (p) => p.noSalesEver ? 0 : p.noRecentSales ? 1 : 2
+      const ra = rank(a), rb = rank(b)
+      if (ra !== rb) return ra - rb
+      if (ra === 2) return b.daysLeft - a.daysLeft
+      return b.daysSinceAdded - a.daysSinceAdded
+    })
 }
 
 // Day-by-day gross/net/refunds series for the last `days` days (inclusive of

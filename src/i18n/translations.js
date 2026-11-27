@@ -148,6 +148,7 @@ export const translations = {
 
   // Activity Log
   activity_log:   'Activity Log',
+  my_activity:    'My Activity',
   search_logs:    'Search activity...',
   actor:          'User',
   entity:         'Item',

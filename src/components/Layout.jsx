@@ -256,7 +256,7 @@ export default function Layout() {
                         <span style={{ fontSize: 15, width: 18, textAlign: 'center', flexShrink: 0, color: 'inherit', opacity: isActive ? 1 : 0.55, transition: 'all .2s' }}>
                           {item.icon}
                         </span>
-                        <span style={{ flex:1 }}>{t(item.key)}</span>
+                        <span style={{ flex:1 }}>{item.key==='activity_log' && role!=='admin' ? t('my_activity') : t(item.key)}</span>
                         {item.key==='refunds' && pendingUnseenRefunds>0 && (
                           <span style={{
                             minWidth:18, height:18, borderRadius:99, padding:'0 5px',

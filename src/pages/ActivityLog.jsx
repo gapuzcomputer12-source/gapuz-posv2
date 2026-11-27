@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Search } from 'lucide-react'
-import { useActivityLogStore } from '../store'
+import { useActivityLogStore, useAuthStore } from '../store'
 import { useT, fmtDateTime } from '../utils/helpers'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { usePagination } from '../hooks/usePagination'
@@ -37,15 +37,21 @@ function Spinner({ size = 14, color = 'currentColor' }) {
 }
 
 export default function ActivityLog() {
-  useDocumentTitle('Activity Log')
+  const { role } = useAuthStore()
+  const isAdmin = role === 'admin'
+  const t = useT()
+  useDocumentTitle(isAdmin ? t('activity_log') : t('my_activity'))
   const { logs, loading } = useActivityLogStore()
   const [search, setSearch] = useState('')
-  const t = useT()
 
   const filtered = logs.filter(l => {
     const q = search.trim().toLowerCase()
     if (!q) return true
-    return l.actorName?.toLowerCase().includes(q) || l.entityLabel?.toLowerCase().includes(q) || l.action?.toLowerCase().includes(q)
+    // A cashier only ever gets back their own rows (RLS-enforced), so every
+    // actorName here is already "them" — matching on staff name is a dead
+    // filter for that role. Only an admin, who sees everyone's rows, can
+    // search by staff name.
+    return (isAdmin && l.actorName?.toLowerCase().includes(q)) || l.entityLabel?.toLowerCase().includes(q) || l.action?.toLowerCase().includes(q)
   })
 
   const pg = usePagination(filtered)
