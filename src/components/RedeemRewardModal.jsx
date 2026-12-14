@@ -5,7 +5,7 @@ import { useProductStore, useAuthStore, useRewardStore, useActivityLogStore, fet
 import { supabase } from '../lib/supabaseClient'
 import { useToast } from '../utils/toast'
 import { fmtDate, fmtDateTime } from '../utils/helpers'
-import { TIERS, getTier } from '../utils/loyalty'
+import { TIERS, getTier, REWARD_COSTS } from '../utils/loyalty'
 import ProductThumb from './ProductThumb'
 import Modal from './Modal'
 
@@ -81,7 +81,7 @@ export default function RedeemRewardModal({ open, onClose, customer }) {
   }
   const pickSerial = (row) => { setSelectedSerial(row); setStep('confirm') }
 
-  const tierCost = selectedTier ? (TIERS.find(t => t.key === selectedTier)?.min || 0) : 0
+  const tierCost = selectedTier ? (REWARD_COSTS[selectedTier] || 0) : 0
   const pointsAfterClaim = Math.max(0, points - tierCost)
   const tierAfterClaim = getTier(pointsAfterClaim)
   const tierWillChange = tierAfterClaim.key !== currentTier.key
@@ -216,7 +216,7 @@ export default function RedeemRewardModal({ open, onClose, customer }) {
                               <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</div>
                               <div style={{ fontSize: 10.5, color: 'var(--text3)', marginTop: 2 }}>{p.stock} in stock{p.hasSerial ? ' · serial-tracked' : ''}</div>
                             </div>
-                            <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 11.5, fontWeight: 700, color: t.color, flexShrink: 0 }}>{t.min.toLocaleString()} pts</div>
+                            <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 11.5, fontWeight: 700, color: t.color, flexShrink: 0 }}>{REWARD_COSTS[t.key].toLocaleString()} pts</div>
                           </button>
                         ))}
                       </div>

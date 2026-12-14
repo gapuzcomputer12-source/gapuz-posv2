@@ -2,7 +2,8 @@ import { useState, useMemo, useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { startOfDay, endOfDay, subDays, startOfMonth, endOfMonth, eachDayOfInterval, eachMonthOfInterval, format, differenceInCalendarDays } from 'date-fns'
 import { useTransactionStore, useProductStore, useCustomerStore, useRefundStore, useReturnStore, useAuthStore, useCategoryStore, useRewardStore } from '../store'
-import { useT, peso, getTier, fmtDate, refundSettledAmount, getEffectiveLowStockLevel } from '../utils/helpers'
+import { useT, peso, fmtDate, refundSettledAmount, getEffectiveLowStockLevel } from '../utils/helpers'
+import { TIERS, getTier } from '../utils/loyalty'
 import { computeSalesMetrics, isMoneyBack, lineProfit, computeSlowMoving } from '../utils/salesMetrics'
 import { addSheet, addMultiTableSheet, downloadWorkbook, createWorkbook } from '../utils/exportXlsx'
 import { ComposedChart, Area, Line, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
@@ -491,17 +492,18 @@ export default function Reports(){
   useEffect(()=>{ historyPg.setPage(1) },[historyType,historyStatus,period,customFrom,customTo])
 
   // ── CUSTOMERS ──────────────────────────────────────────────
+  // Tier ranges/counts all read off TIERS (src/utils/loyalty.js) — the one
+  // shared place thresholds live — instead of each spot re-hardcoding its
+  // own copy of 500/1500/3000.
+  const tierRangeLabel = (t) => t.max===Infinity ? `${t.min.toLocaleString()}+` : `${t.min.toLocaleString()}–${(t.max-1).toLocaleString()}`
   const totalPoints = customers.reduce((s,c)=>s+c.points,0)
-  const platinumCount = customers.filter(c=>c.points>=3000).length
-  const goldCount     = customers.filter(c=>c.points>=1500&&c.points<3000).length
-  const silverCount   = customers.filter(c=>c.points>=500&&c.points<1500).length
-  const bronzeCount   = customers.filter(c=>c.points<500).length
-  const tierCounts = [
-    {name:'Platinum',value:platinumCount},
-    {name:'Gold',    value:goldCount},
-    {name:'Silver',  value:silverCount},
-    {name:'Bronze',  value:bronzeCount},
-  ].filter(tc=>tc.value>0)
+  const tierPointCounts = Object.fromEntries(TIERS.map(t=>[t.key, customers.filter(c=>getTier(c.points).key===t.key).length]))
+  const platinumCount = tierPointCounts.platinum
+  const goldCount     = tierPointCounts.gold
+  const silverCount   = tierPointCounts.silver
+  const bronzeCount   = tierPointCounts.bronze
+  const tierCounts = TIERS.map(t=>({name:t.label,value:tierPointCounts[t.key]})).reverse()
+    .filter(tc=>tc.value>0)
   const topCustsPeriod = useMemo(()=>{
     const map={}
     filtered.forEach(tx=>{ if(!tx.customerId) return
@@ -513,12 +515,8 @@ export default function Reports(){
       .sort((a,b)=>b.amount-a.amount).slice(0,8)
   },[filtered,customers])
   // Export-only.
-  const tierSummaryRows = [
-    {tier:'Bronze',   range:'0 – 499 pts',       count:bronzeCount},
-    {tier:'Silver',   range:'500 – 1,499 pts',   count:silverCount},
-    {tier:'Gold',     range:'1,500 – 2,999 pts', count:goldCount},
-    {tier:'Platinum', range:'3,000+ pts',        count:platinumCount},
-  ].map(tc=>({...tc, pct: customers.length?Math.round(tc.count/customers.length*1000)/10:0}))
+  const tierSummaryRows = TIERS.map(t=>({tier:t.label, range:`${tierRangeLabel(t)} pts`, count:tierPointCounts[t.key]}))
+    .map(tc=>({...tc, pct: customers.length?Math.round(tc.count/customers.length*1000)/10:0}))
 
   // Tier Rewards Claimed — period-scoped like every other "submitted this
   // period" list on this page (refundsSubmitted/returnsSubmitted). Never
@@ -1297,13 +1295,14 @@ export default function Reports(){
                   <div className="rpt-simple-list">
                     {topCustsPeriod.map(m=>{
                       const tier=getTier(m.customer.points)
+                      const TierIcon=tier.icon
                       return(
                         <div key={m.id} className="rpt-simple-row">
                           <div style={{display:'flex',alignItems:'center',gap:10,minWidth:0}}>
                             <div style={{width:28,height:28,borderRadius:8,background:'var(--rpt-green)',display:'flex',alignItems:'center',justifyContent:'center',fontSize:12,fontWeight:700,color:'#fff',flexShrink:0}}>{m.customer.name.charAt(0)}</div>
                             <div style={{minWidth:0}}>
                               <div className="rpt-simple-name">{m.customer.name}</div>
-                              <div className="rpt-simple-sub">{tier.icon} {tier.label}</div>
+                              <div className="rpt-simple-sub"><TierIcon size={11} style={{verticalAlign:'-2px'}}/> {tier.label}</div>
                             </div>
                           </div>
                           <div style={{textAlign:'right',flexShrink:0}}>
@@ -1318,25 +1317,27 @@ export default function Reports(){
             </div>
           </div>
 
-          <ChartCard title={<><Award size={14} style={{color:'#8B5CF6'}}/>Loyalty Tier Criteria</>} subtitle="10 pts/transaction + 1 pt per ₱100 spent">
+          <ChartCard title={<><Award size={14} style={{color:'#8B5CF6'}}/>Loyalty Tier Criteria</>} subtitle="10 points per ₱100 spent">
             <div className="tier-row">
               {[
-                {tier:'Bronze',   range:'0–499',       icon:'🥉', color:'#059669', count:bronzeCount},
-                {tier:'Silver',   range:'500–1,499',   icon:'🥈', color:'#64748B', count:silverCount},
-                {tier:'Gold',     range:'1,500–2,999', icon:'🥇', color:'#D97706', count:goldCount},
-                {tier:'Platinum', range:'3,000+',      icon:'💎', color:'#8B5CF6', count:platinumCount},
-              ].map(tc=>{
-                const share = customers.length ? Math.round(tc.count/customers.length*100) : 0
+                {key:'bronze',   icon:'🥉', color:'#059669'},
+                {key:'silver',   icon:'🥈', color:'#64748B'},
+                {key:'gold',     icon:'🥇', color:'#D97706'},
+                {key:'platinum', icon:'💎', color:'#8B5CF6'},
+              ].map(c=>{
+                const t = TIERS.find(x=>x.key===c.key)
+                const count = tierPointCounts[c.key]
+                const share = customers.length ? Math.round(count/customers.length*100) : 0
                 return (
-                  <div key={tc.tier} className="tier-tile">
-                    <div className="tier-tile-icon" style={{background:`${tc.color}1a`}}>{tc.icon}</div>
+                  <div key={c.key} className="tier-tile">
+                    <div className="tier-tile-icon" style={{background:`${c.color}1a`}}>{c.icon}</div>
                     <div className="tier-tile-body">
                       <div className="tier-tile-top">
-                        <span className="tier-tile-name">{tc.tier}</span>
-                        <span className="tier-tile-count">{tc.count}</span>
+                        <span className="tier-tile-name">{t.label}</span>
+                        <span className="tier-tile-count">{count}</span>
                       </div>
-                      <div className="tier-tile-range">{tc.range} pts</div>
-                      <div className="tier-tile-track"><div className="tier-tile-fill" style={{width:`${share}%`,background:tc.color}}/></div>
+                      <div className="tier-tile-range">{tierRangeLabel(t)} pts</div>
+                      <div className="tier-tile-track"><div className="tier-tile-fill" style={{width:`${share}%`,background:c.color}}/></div>
                     </div>
                   </div>
                 )

@@ -1,16 +1,33 @@
 import { Medal, Award, Crown } from 'lucide-react'
 
-// Single source of truth for loyalty tiers — icon, color, and point
-// thresholds — so the customers table badge and the purchase history
-// modal's tier progress card always agree. Thresholds match the formula
-// used everywhere stats are earned/reversed (src/store/index.js
-// addPoints/revertPurchase): 10 pts/transaction + 1 pt per ₱100 spent.
+// Single source of truth for the loyalty program's earning rate and tier
+// thresholds — every place points are earned/reversed (src/store/index.js
+// addPoints/revertPurchase, and the mirrored SQL in
+// add_loyalty_points_rework.sql) and every place a tier badge/progress bar
+// is drawn must read off this file, never recompute its own numbers.
+//
+// Earning rate: 10 points for every ₱100 spent (floored — a partial ₱100
+// earns nothing), applied to the same amount the checkout flow always
+// used (the transaction total, VAT-inclusive, after discount).
+export const POINTS_PER_100 = 10
+
+export const calcPointsEarned = (amount) => Math.floor((amount || 0) / 100) * POINTS_PER_100
+
+// Tier thresholds, in points (₱ spent ÷ 100 × 10 — e.g. Silver's 1,500 pts
+// is ₱15,000 spent). Below Silver there's no tier — Bronze is just the
+// base/default everyone starts at.
 export const TIERS = [
-  { key: 'bronze',   label: 'Bronze',   min: 0,    max: 500,      icon: Medal,  color: '#b45309', bg: 'rgba(180,83,9,0.12)'  },
-  { key: 'silver',   label: 'Silver',   min: 500,  max: 1500,     icon: Medal,  color: '#94a3b8', bg: 'rgba(148,163,184,0.14)' },
-  { key: 'gold',     label: 'Gold',     min: 1500, max: 3000,     icon: Award,  color: '#eab308', bg: 'rgba(234,179,8,0.12)' },
-  { key: 'platinum', label: 'Platinum', min: 3000, max: Infinity, icon: Crown,  color: '#06b6d4', bg: 'rgba(6,182,212,0.12)' },
+  { key: 'bronze',   label: 'Bronze',   min: 0,    max: 1500,     icon: Medal,  color: '#b45309', bg: 'rgba(180,83,9,0.12)'  },
+  { key: 'silver',   label: 'Silver',   min: 1500, max: 4000,     icon: Medal,  color: '#94a3b8', bg: 'rgba(148,163,184,0.14)' },
+  { key: 'gold',     label: 'Gold',     min: 4000, max: 8000,     icon: Award,  color: '#eab308', bg: 'rgba(234,179,8,0.12)' },
+  { key: 'platinum', label: 'Platinum', min: 8000, max: Infinity, icon: Crown,  color: '#06b6d4', bg: 'rgba(6,182,212,0.12)' },
 ]
+
+// Points cost to CLAIM a tier's free reward item — independent of the
+// tier's point THRESHOLD above (they used to be the same numbers by
+// coincidence; they no longer are). Mirrors the v_cost CASE in
+// claim_tier_reward (add_loyalty_points_rework.sql) exactly.
+export const REWARD_COSTS = { silver: 500, gold: 1500, platinum: 3000 }
 
 export const getTier = (points) => {
   const p = points || 0

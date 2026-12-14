@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { X, Info, Star, ShoppingBag, Wallet, Receipt, ChevronDown, ChevronUp, Lock, Gift } from 'lucide-react'
 import { useTransactionStore, useProductStore, useRefundStore, useRewardStore } from '../store'
 import { useT, peso, fmtDate, fmtDateTime, paymentDisplay } from '../utils/helpers'
-import { TIERS, getTier, getTierProgress } from '../utils/loyalty'
+import { TIERS, getTier, getTierProgress, calcPointsEarned, REWARD_COSTS } from '../utils/loyalty'
 import ProductThumb from './ProductThumb'
 import { usePagination } from '../hooks/usePagination'
 import Pagination from './Pagination'
@@ -233,7 +233,7 @@ export default function CustomerHistoryModal({ open, onClose, customer }) {
                       )}
                     </div>
                     {reached ? (
-                      <span style={{ fontSize: 9.5, fontWeight: 700, padding: '3px 8px', borderRadius: 99, background: lt.bg, color: lt.color, flexShrink: 0, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 3 }}><Gift size={10} />Available to claim ({lt.min.toLocaleString()} pts)</span>
+                      <span style={{ fontSize: 9.5, fontWeight: 700, padding: '3px 8px', borderRadius: 99, background: lt.bg, color: lt.color, flexShrink: 0, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 3 }}><Gift size={10} />Available to claim ({REWARD_COSTS[lt.key].toLocaleString()} pts)</span>
                     ) : (
                       <span style={{ fontSize: 9.5, fontWeight: 600, color: 'var(--text3)', flexShrink: 0, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 4 }}><Lock size={12} />Unlocks at {lt.label}</span>
                     )}
@@ -295,8 +295,11 @@ export default function CustomerHistoryModal({ open, onClose, customer }) {
               // struck-through treatment, plus its own red badge below.
               const cancelled = tx.status === 'Voided'
               const refundedAmt = voided ? refundedAmountFor(tx.id) : 0
-              const ptsEarned   = 10 + Math.floor((tx.total || 0) / 100)
-              const ptsReversed = (refunded ? 10 : 0) + Math.floor(refundedAmt / 100)
+              // Stored at sale time (see points_earned in addTransaction) —
+              // reads the rule that actually applied to THIS sale, not
+              // whatever rate happens to be live today.
+              const ptsEarned   = tx.pointsEarned ?? calcPointsEarned(tx.total || 0)
+              const ptsReversed = calcPointsEarned(refundedAmt)
               const items = tx.items || []
               const isExpanded = !!expanded[tx.id]
               const visibleItems = isExpanded ? items : items.slice(0, 2)

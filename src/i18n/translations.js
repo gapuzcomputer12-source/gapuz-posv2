@@ -154,6 +154,7 @@ export const translations = {
   entity:         'Item',
   when:           'When',
   no_logs:        'No activity yet',
+  purge_note:     'Entries older than 30 days are deleted automatically.',
 
   // Reports
   today:          'Today',
@@ -187,7 +188,7 @@ export const translations = {
   member_suffix:    'member',
   highest_tier:     'Highest tier reached',
   pts_to:           'pts to',
-  loyalty_info_tip: '10 pts per transaction + 1 pt per ₱100 spent. Refunded purchases are deducted.',
+  loyalty_info_tip: '10 points for every ₱100 spent. Refunded purchases are deducted.',
   total_purchases:  'Total Purchases',
   filter_all:       'All',
   filter_refunded:  'Refunded',

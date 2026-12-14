@@ -98,13 +98,6 @@ export const stockStatus = (stock, level = DEFAULT_LOW_STOCK_LEVEL) => {
   return               {label:`${stock} in stock`,cls:'badge-green', color:'var(--green)', bg:'rgba(34,197,94,0.1)',border:'rgba(34,197,94,0.2)'}
 }
 
-export const getTier = (points) => {
-  if(points>=3000) return {label:'Platinum',color:'#8b5cf6',icon:'💎'}
-  if(points>=1500) return {label:'Gold',    color:'#eab308',icon:'🥇'}
-  if(points>=500)  return {label:'Silver',  color:'#94a3b8',icon:'🥈'}
-  return                  {label:'Bronze',  color:'#b45309',icon:'🥉'}
-}
-
 // Fallback icon shown for a product with no uploaded image/emoji — matched by
 // keyword against the category name so custom categories still get a sensible
 // icon instead of the generic box. Order matters: more specific rules first.

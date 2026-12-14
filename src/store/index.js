@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { supabase } from '../lib/supabaseClient'
 import { getEffectiveLowStockLevel, refundSettledAmount, moneyBackReturnSettledAmount } from '../utils/helpers'
-import { TIERS, getTier } from '../utils/loyalty'
+import { TIERS, getTier, calcPointsEarned } from '../utils/loyalty'
 
 // Password-reset emails must always point at the stable production URL, not
 // window.location.origin — if "Forgot password" is ever clicked from a
@@ -130,7 +130,7 @@ export function logActivity(action, entityType, entityLabel, details) {
   }).then(({ error }) => { if (error) console.error('activity log failed:', error.message) })
 }
 
-const LOG_SELECT = 'id:log_id, actorName:actor_name, action, entityType:entity_type, entityLabel:entity_label, details, createdAt:created_at'
+const LOG_SELECT = 'id:log_id, actorId:actor_id, actorName:actor_name, action, entityType:entity_type, entityLabel:entity_label, details, createdAt:created_at'
 
 // create_refund/create_return are RETURNS TABLE(id, created) functions, so
 // supabase.rpc() normally hands back [{ id, created }] — but PostgREST
@@ -249,11 +249,49 @@ export const useActivityLogStore = create((set) => ({
   logs: [],
   loading: false,
 
+  // Used elsewhere (Layout.jsx on mount, and RefundDetailsModal/
+  // ReturnDetailsModal/RedeemRewardModal after writing a new entry) to keep
+  // a recent-ish cache around for cross-referencing a specific request's
+  // decision/submitted entries — unrelated to the Activity Log PAGE's own
+  // view below, which never reads `logs`.
   fetchLogs: async () => {
     set({ loading: true })
     const { data, error } = await supabase.from('activity_log').select(LOG_SELECT).order('created_at', { ascending: false }).limit(500)
     if (!error) set({ logs: data, loading: false })
     else set({ loading: false })
+  },
+
+  pageRows: [],
+  pageTotal: 0,
+  pageLoading: false,
+
+  // Server-side filtered + paginated fetch for the Activity Log page
+  // itself — RLS (admin sees all, cashier sees only their own) is enforced
+  // on every one of these the same as fetchLogs above; the filters here
+  // just narrow what RLS already lets this user see.
+  fetchActivityLogPage: async ({ page, pageSize, search, action, actorId, dateFrom, dateTo, isAdmin }) => {
+    set({ pageLoading: true })
+    const from = (page - 1) * pageSize
+    let q = supabase.from('activity_log').select(LOG_SELECT, { count: 'exact' })
+    if (action) q = q.eq('action', action)
+    if (actorId) q = q.eq('actor_id', actorId)
+    if (dateFrom) q = q.gte('created_at', dateFrom)
+    if (dateTo) q = q.lte('created_at', dateTo)
+    const term = (search || '').trim().replace(/[,()]/g, ' ').trim()
+    if (term) {
+      // Only an admin's query can ever match a different person's name —
+      // RLS already limits a cashier to their own rows, so including
+      // actor_name here for a cashier would just be a dead OR-branch.
+      const conds = [
+        isAdmin && `actor_name.ilike.%${term}%`,
+        `entity_label.ilike.%${term}%`,
+        `action.ilike.%${term}%`,
+      ].filter(Boolean)
+      q = q.or(conds.join(','))
+    }
+    const { data, count, error } = await q.order('created_at', { ascending: false }).range(from, from + pageSize - 1)
+    if (!error) set({ pageRows: data, pageTotal: count || 0, pageLoading: false })
+    else set({ pageLoading: false })
   },
 }))
 
@@ -639,7 +677,7 @@ export const useCustomerStore = create((set, get) => ({
   addPoints: async (id, total) => {
     const c = get().customers.find(cc => cc.id === id)
     if (!c) return
-    const points = c.points + 10 + Math.floor(total / 100)
+    const points = c.points + calcPointsEarned(total)
     const purchases = c.purchases + 1
     const totalSpent = c.totalSpent + total
     const { error } = await supabase.from('customers').update({ points, purchases, total_spent: totalSpent }).eq('customer_id', id)
@@ -652,11 +690,16 @@ export const useCustomerStore = create((set, get) => ({
     }
   },
 
-  // Reverses stats credited by addPoints when a sale is refunded
+  // Reverses stats credited by addPoints when a sale is refunded. Under the
+  // flat-rate formula (calcPointsEarned) there's no separate "whole
+  // transaction" bonus to reverse on top of the proportional amount, so
+  // fullRefund no longer affects the points math — it still gates the
+  // purchases counter below (that's a completed-purchase count, unrelated
+  // to the points formula).
   revertPurchase: async (id, { refundTotal, fullRefund }) => {
     const c = get().customers.find(cc => cc.id === id)
     if (!c) return
-    const pointsDeducted = (fullRefund ? 10 : 0) + Math.floor(refundTotal / 100)
+    const pointsDeducted = calcPointsEarned(refundTotal)
     const points = Math.max(0, c.points - pointsDeducted)
     const purchases = fullRefund ? Math.max(0, c.purchases - 1) : c.purchases
     const totalSpent = Math.max(0, c.totalSpent - refundTotal)
@@ -732,7 +775,7 @@ export const useRewardStore = create((set, get) => ({
 }))
 
 // ── TRANSACTION STORE ────────────────────────────────────────────
-const TXN_SELECT = 'id:transaction_id, customerId:customer_id, customerName:customer_name, payment, subtotal, discAmt:disc_amt, vat, total, cashGiven:cash_given, status, cashierName:cashier_name, cashierId:cashier_id, gcashReference:gcash_reference, createdAt:created_at'
+const TXN_SELECT = 'id:transaction_id, customerId:customer_id, customerName:customer_name, payment, subtotal, discAmt:disc_amt, vat, total, cashGiven:cash_given, status, cashierName:cashier_name, cashierId:cashier_id, gcashReference:gcash_reference, pointsEarned:points_earned, createdAt:created_at'
 
 export const useTransactionStore = create((set, get) => ({
   transactions: [],
@@ -765,6 +808,11 @@ export const useTransactionStore = create((set, get) => ({
       disc_amt: 0,
       vat: txn.vat,
       total: txn.total,
+      // Stamped at sale time, from the SAME formula addPoints uses on this
+      // same total — the single source of truth void_transaction reverses
+      // later, instead of recomputing under whatever rate happens to be
+      // live when the void is clicked.
+      points_earned: txn.customerId ? calcPointsEarned(txn.total) : 0,
       cash_given: txn.cashGiven,
       status: txn.status,
       cashier_name: txn.cashierName,
